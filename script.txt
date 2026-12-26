@@ -1,0 +1,1657 @@
+-- LocalScript trong StarterPlayer > StarterPlayerScripts (chỉ là giao diện)
+local TweenService = game:GetService("TweenService")
+local player = game:GetService("Players").LocalPlayer
+local WHITE = Color3.new(1, 1, 1)
+
+local function tween(o, t, goal, style, delay)
+	TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out, 0, false, delay or 0), goal):Play()
+end
+
+local function make(class, parent, props)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+
+-- Lớp kính: nền mờ + bo góc + viền sáng ở hai góc
+local function glass(parent, x, y, w, h, radius, alpha, class)
+	local f = make(class or "Frame", parent, {
+		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+		BackgroundColor3 = Color3.fromRGB(200, 205, 215), BackgroundTransparency = alpha,
+		BorderSizePixel = 0,
+	})
+	if f:IsA("TextButton") then f.Text = ""; f.AutoButtonColor = false end
+	make("UICorner", f, {CornerRadius = UDim.new(0, radius)})
+	local s = make("UIStroke", f, {Color = WHITE, Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+	make("UIGradient", s, {Rotation = 40, Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(0.5, 0.85),
+		NumberSequenceKeypoint.new(1, 0.15),
+	})})
+	return f
+end
+
+-- Ảnh kính MirroredId của Kaitun (10 cột, mỗi khung 102x128, 80 khung)
+local MY_ID = "105881816116351" -- tải bakhi.png lên Roblox rồi dán ID số vào đây
+
+local function liquid(knob, minX, maxX)
+	local img = make("ImageLabel", knob, {
+		Name = "Glass", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false,
+		ImageTransparency = MY_ID ~= "" and 0 or 0.75, -- ảnh cũ trắng đặc nên phải làm mờ
+		Image = "rbxassetid://" .. (MY_ID ~= "" and MY_ID or "92258969882244"), ImageRectSize = Vector2.new(102, 128),
+	})
+	make("UICorner", img, {CornerRadius = UDim.new(0, 11)})
+	local function paint()
+		local u = math.clamp((knob.Position.X.Offset - minX) / (maxX - minX), 0, 1)
+		local frame = math.floor((1 - u) * 79) -- khung đổi theo vị trí cục kính
+		img.ImageRectOffset = Vector2.new((frame % 10) * 102, math.floor(frame / 10) * 128)
+	end
+	knob:GetPropertyChangedSignal("Position"):Connect(paint)
+	paint()
+end
+
+-- đang giữ: phóng to thành kính trong (chỉ còn viền sáng); thả ra: trắng lại
+local function lift(knob, held)
+	local s = knob:FindFirstChildOfClass("UIScale") or make("UIScale", knob, {})
+	tween(s, 0.3, {Scale = held and 1.45 or 1}, Enum.EasingStyle.Back)
+	tween(knob, 0.15, {BackgroundTransparency = held and 1 or 0})
+	knob.Glass.Visible = held -- chỉ hiện ảnh kính lúc giữ
+	tween(knob:FindFirstChildOfClass("UIStroke"), 0.15, {Thickness = held and 2 or 1.5})
+end
+
+local function text(parent, str, x, y, size)
+	return make("TextLabel", parent, {
+		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(200, size + 6),
+		BackgroundTransparency = 1, Text = str, TextSize = size, TextColor3 = WHITE,
+		Font = Enum.Font.BuilderSansBold, TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.55,
+	})
+end
+
+local gui = make("ScreenGui", player:WaitForChild("PlayerGui"), {
+	Name = "GlassUI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+})
+-- lấy trọn màn hình để tâm menu và intro nằm đúng giữa (không bị thanh trên đẩy xuống)
+gui.IgnoreGuiInset = true
+gui.ScreenInsets = Enum.ScreenInsets.None
+local main = glass(gui, 0, 0, 500, 300, 26, 0.85)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.Position = UDim2.fromScale(0.5, 0.5)
+local MENU_SIZE = 1.3 -- độ to của menu: tăng hoặc giảm số này
+local maximized = false -- đang phóng ra cả màn hình
+local menuW, menuH = 500, 300 -- khung menu, đổi theo vị trí thanh tab
+-- màn hình nhỏ thì tự co lại cho vừa
+local function menuScale()
+	local screen = gui.AbsoluteSize
+	if screen.X < 1 or screen.Y < 1 then return MENU_SIZE end
+	if maximized then return math.min(screen.X / menuW, screen.Y / menuH) * 0.98 end
+	return math.min(MENU_SIZE, screen.X * 0.95 / menuW, screen.Y * 0.92 / menuH)
+end
+local mainScale = make("UIScale", main, {Scale = 0.5})
+main.Visible = false -- ẩn tới khi intro chạy xong
+
+local FONT = 1 -- cỡ chữ chỉnh trong Setting
+-- UIScale phóng cả chữ nên phải chia ngược lại: menu to nhỏ, chữ trên màn hình vẫn như cũ
+local function textFactor()
+	local screen = gui.AbsoluteSize
+	local normal = 1.3 -- độ to menu lúc mới mở
+	if screen.X >= 1 and screen.Y >= 1 then
+		normal = math.min(normal, screen.X * 0.95 / menuW, screen.Y * 0.92 / menuH)
+	end
+	return FONT * normal / menuScale()
+end
+local function fitText(o)
+	if not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return end
+	local base = o:GetAttribute("BaseText") or o.TextSize
+	o:SetAttribute("BaseText", base)
+	o.TextSize = math.max(1, math.round(base * textFactor()))
+end
+local function refreshText()
+	for _, o in ipairs(main:GetDescendants()) do fitText(o) end
+end
+main.DescendantAdded:Connect(fitText)
+
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	if main.Visible then tween(mainScale, 0.2, {Scale = menuScale()}) end
+end)
+
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refreshText)
+
+-- phóng nhẹ khi rê chuột, lún xuống khi bấm
+local function animate(b)
+	if not b:IsA("TextButton") or b.Name == "Switch" or b.Name == "Area" then return end
+	if b:GetAttribute("Animated") then return end -- mỗi nút chỉ gắn hiệu ứng một lần
+	b:SetAttribute("Animated", true)
+	-- đổi tâm về giữa để phóng to đều
+	local offset = (Vector2.new(0.5, 0.5) - b.AnchorPoint) * Vector2.new(b.Size.X.Offset, b.Size.Y.Offset)
+	b.AnchorPoint = Vector2.new(0.5, 0.5)
+	b.Position += UDim2.fromOffset(offset.X, offset.Y)
+	local s = make("UIScale", b, {})
+	local function to(v) tween(s, 0.2, {Scale = v}, Enum.EasingStyle.Back) end
+	b.MouseEnter:Connect(function() to(1.07) end)
+	b.MouseLeave:Connect(function() to(1) end)
+	b.MouseButton1Down:Connect(function() to(0.9) end)
+	b.MouseButton1Up:Connect(function() to(1) end)
+	b.InputEnded:Connect(function(i) -- cảm ứng: nhấc tay là trở lại cỡ cũ
+		if i.UserInputType == Enum.UserInputType.Touch then to(1) end
+	end)
+end
+
+-- Ánh phản chiếu trên nền kính (nằm dưới mọi nút và chữ)
+local shine = make("Frame", main, {
+	Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(227, 240, 255),
+	BackgroundTransparency = 0.885, BorderSizePixel = 0, ZIndex = 0,
+})
+make("UICorner", shine, {CornerRadius = UDim.new(0, 26)})
+make("UIGradient", shine, {Rotation = 72, Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.06), NumberSequenceKeypoint.new(0.44, 0.9),
+	NumberSequenceKeypoint.new(0.76, 1), NumberSequenceKeypoint.new(1, 0.58),
+})})
+
+-- Làm mờ: thử UIBlur (chỉ mờ sau menu), không được thì mờ cả màn hình
+local hasBlur = pcall(function()
+	local b = Instance.new("UIBlur")
+	b.Strength = Enum.UIBlurStrength.Heavy
+	b.Parent = shine
+end)
+if not hasBlur then
+	local blur = make("BlurEffect", game:GetService("Lighting"), {Name = "GlassUIBlur", Size = 16})
+	main:GetPropertyChangedSignal("Visible"):Connect(function() blur.Enabled = main.Visible end)
+	gui.Destroying:Connect(function() blur:Destroy() end)
+end
+
+-- ===== ICON =====
+local ICON_ID = "139420754871670" -- tấm icon 1 (số 0-63)
+-- số thứ tự ô trong tấm ảnh (8 cột, mỗi ô 128x128)
+local ICONS = {Home = 0, Setting = 1, Shop = 2, Info = 3, Test = 4, Mini = 5, Close = 6, Menu = 7, Misc = 7,
+	["Music"] = 8, ["Shadows"] = 9, ["Show Names"] = 10, ["Night Mode"] = 11,
+	["Sound Effects"] = 12, ["Low Graphics"] = 13, ["Show FPS"] = 14, ["Show Prices"] = 15,
+	["Confirm Purchase"] = 16, ["Show Tips"] = 17, ["Show Version"] = 18, ["Bật / Tắt"] = 19,
+	-- icon dự phòng, gọi bằng: icon(khung, "star", x, y, 20)
+	["user"] = 20,
+	["users"] = 21,
+	["star"] = 22,
+	["heart"] = 23,
+	["search"] = 24,
+	["bell"] = 25,
+	["lock"] = 26,
+	["lock-open"] = 27,
+	["shield"] = 28,
+	["sword"] = 29,
+	["swords"] = 30,
+	["skull"] = 31,
+	["target"] = 32,
+	["crosshair"] = 33,
+	["map"] = 34,
+	["map-pin"] = 35,
+	["compass"] = 36,
+	["flag"] = 37,
+	["trophy"] = 38,
+	["crown"] = 39,
+	["gem"] = 40,
+	["coins"] = 41,
+	["wallet"] = 42,
+	["shopping-cart"] = 43,
+	["gift"] = 44,
+	["package"] = 45,
+	["backpack"] = 46,
+	["key"] = 47,
+	["play"] = 48,
+	["pause"] = 49,
+	["refresh-cw"] = 50,
+	["download"] = 51,
+	["upload"] = 52,
+	["copy"] = 53,
+	["trash-2"] = 54,
+	["pencil"] = 55,
+	["plus"] = 56,
+	["check"] = 57,
+	["message-circle"] = 58,
+	["mail"] = 59,
+	["link"] = 60,
+	["clock"] = 61,
+	["calendar"] = 62,
+	["rocket"] = 63,
+}
+-- ===== TẤM ICON THỨ HAI (số 64 trở lên) =====
+local ICON2_ID = "98512737286359"
+for i, name in ipairs(string.split("flame droplet snowflake leaf tree-pine mountain cloud cloud-rain wind waves apple carrot fish egg pizza coffee car plane ship bike footprints anchor tent castle axe pickaxe hammer wrench bomb wand-sparkles sparkles ghost bug bird cat dog rabbit turtle paw-print bone dna atom brain activity trending-up chart-column percent infinity arrow-up arrow-down arrow-left arrow-right chevron-left chevron-right maximize minimize mouse-pointer-click hand keyboard gamepad-2 dices puzzle bot camera", " ")) do
+	ICONS[name] = 63 + i
+end
+-- ===== TẤM ICON THỨ BA (số 128 trở lên) =====
+local ICON3_ID = "84945661500353" -- up lucide_tam3.png rồi dán ID vào đây
+if ICON3_ID ~= "" then -- chưa có ID thì không đăng ký, tránh ô trống
+	for i, name in ipairs(string.split("save folder file file-text image video mic volume-x headphones radio phone smartphone monitor laptop tablet wifi wifi-off bluetooth battery plug cpu hard-drive database server globe earth navigation locate filter sliders-horizontal list menu log-in log-out user-plus user-minus user-check eye-off thumbs-up thumbs-down smile frown award medal zap-off timer alarm-clock hourglass bookmark pin paperclip scissors eraser paintbrush palette wallpaper terminal shield-check shield-alert triangle-alert circle-x circle-help external-link rotate-ccw", " ")) do
+		ICONS[name] = 127 + i
+	end
+end
+-- ===== TẤM ICON 4 (số 192 trở lên) =====
+local ICON4_ID = "122549112806248" -- up lucide_tam4.png rồi dán ID vào đây
+if ICON4_ID ~= "" then
+	for i, name in ipairs(string.split("arrow-up-right arrow-down-left arrow-left-right arrow-up-down chevron-up chevron-down chevrons-left chevrons-right chevrons-up chevrons-down corner-down-left corner-up-right move repeat shuffle skip-back skip-forward rewind fast-forward square circle triangle hexagon octagon pentagon diamond banknote credit-card piggy-bank receipt ticket shopping-basket truck warehouse building building-2 hotel school hospital church factory landmark tent-tree fence door-open door-closed bed sofa armchair lamp bath shower-head toilet utensils cup-soda beer wine martini milk ice-cream-cone cake cookie candy croissant", " ")) do
+		ICONS[name] = 191 + i
+	end
+end
+-- ===== TẤM ICON 5 (số 256 trở lên) =====
+local ICON5_ID = "93088689105489" -- up lucide_tam5.png rồi dán ID vào đây
+if ICON5_ID ~= "" then
+	for i, name in ipairs(string.split("sandwich salad soup popcorn cherry grape banana citrus nut wheat sprout flower flower-2 clover trees shell snail squirrel rat worm feather sunrise sunset cloud-snow cloud-lightning cloud-sun cloud-moon rainbow umbrella thermometer tornado flame-kindling orbit telescope microscope satellite bus train-front tram-front sailboat fuel traffic-cone parking-meter luggage briefcase glasses shirt watch ribbon party-popper drum guitar piano disc clapperboard film tv projector speaker megaphone book book-open notebook newspaper", " ")) do
+		ICONS[name] = 255 + i
+	end
+end
+-- ===== TẤM ICON 6 (số 320 trở lên): thiết bị và icon bổ sung =====
+local ICON6_ID = "81655935652969" -- up lucide_tam6.png rồi dán ID vào đây
+if ICON6_ID ~= "" then
+	for i, name in ipairs(string.split("smartphone tablet monitor laptop gamepad-2 glasses tablet-smartphone monitor-smartphone gamepad mouse computer pc-case tv-minimal headset smartphone-charging smartphone-nfc monitor-play monitor-speaker monitor-off laptop-minimal printer webcam mouse-pointer keyboard-off memory-stick circuit-board hard-drive-download unplug plug-zap battery-charging battery-full battery-low signal signal-high bluetooth-connected message-square airplay cast cable-car touchpad history timer-reset timer-off clock-arrow-up clock-arrow-down calendar-clock calendar-check calendar-days user-cog user-round user-search users-round contact settings-2 lock-keyhole key-round scan-face scan-line map-pinned route milestone signpost locate-fixed earth-lock", " ")) do
+		ICONS[name] = 319 + i
+	end
+end
+-- ===== TẤM ICON 7 (số 384 trở lên) =====
+local ICON7_ID = "91073380002696" -- up lucide_tam7.png rồi dán ID vào đây
+if ICON7_ID ~= "" then
+	for i, name in ipairs(string.split("heart-pulse heart-crack heart-handshake stethoscope pill syringe bandage thermometer-sun thermometer-snowflake dumbbell volleyball goal shield-off shield-plus shield-x shield-ban flag-triangle-right flag-off map-pin-off mountain-snow fish-symbol fish-off ham beef drumstick bean vegan webhook donut dessert cooking-pot utensils-crossed refrigerator microwave washing-machine air-vent fan heater lamp-desk lamp-floor lightbulb-off flashlight flashlight-off chart-area chart-scatter chart-network trending-down workflow sigma pi divide equal asterisk hash at-sign ampersand quote type bold italic underline strikethrough align-left align-center", " ")) do
+		ICONS[name] = 383 + i
+	end
+end
+-- ===== TẤM ICON 8 (số 448 trở lên) =====
+local ICON8_ID = "78159883883020" -- up lucide_tam8.png rồi dán ID vào đây
+if ICON8_ID ~= "" then
+	for i, name in ipairs(string.split("sun cloud-fog haze mouse-off power power-off toggle-left toggle-right share share-2 send inbox archive reply forward bell-ring bell-off volume volume-1 mic-off video-off camera-off image-plus folder-open folder-plus file-plus file-check calculator ruler magnet key-square fingerprint qr-code barcode cross ship-wheel joystick blocks box boxes package-open layers layout-grid layout-dashboard table columns-2 rows-2 kanban maximize-2 minimize-2 expand shrink zoom-in zoom-out undo-2 redo-2 refresh-ccw loader git-merge git-fork code braces command option", " ")) do
+		ICONS[name] = 447 + i
+	end
+end
+-- ===== TẤM ICON 9 (số 512 trở lên) =====
+local ICON9_ID = "113027748081205" -- up lucide_tam9.png rồi dán ID vào đây
+if ICON9_ID ~= "" then
+	for i, name in ipairs(string.split("user-x user-pen baby accessibility person-standing hand-coins handshake vault badge-check circle-dollar-sign bitcoin dollar-sign euro scale gavel presentation graduation-cap pencil-ruler highlighter brush spray-can pipette paint-bucket swatch-book crop wand lasso frame shapes spline waypoints radar radio-tower satellite-dish router usb cable cloud-download cloud-upload cloud-off sun-moon eclipse bot-off brain-circuit shield-question keyboard-music bug-off biohazard radiation leafy-green grip grip-vertical ellipsis ellipsis-vertical circle-plus circle-minus circle-check-big circle-alert circle-pause circle-play circle-stop circle-user circle-dot circle-off", " ")) do
+		ICONS[name] = 511 + i
+	end
+end
+-- ===== TẤM ICON 10 (số 576 trở lên) =====
+local ICON10_ID = "94612906250950" -- up lucide_tam10.png rồi dán ID vào đây
+if ICON10_ID ~= "" then
+	for i, name in ipairs(string.split("square-check square-plus square-minus square-x square-pen square-play octagon-alert octagon-x message-circle-more message-square-text messages-square mail-open mail-plus phone-call phone-off phone-incoming phone-outgoing voicemail rss screen-share clipboard clipboard-check clipboard-list clipboard-copy sticky-note notebook-pen book-marked library album images gallery-horizontal list-music list-checks list-plus list-ordered list-todo arrow-big-up arrow-big-down arrow-big-left arrow-big-right move-up move-down move-left move-right undo redo iteration-cw rotate-cw refresh-cw-off unfold-vertical fold-vertical panel-left panel-right panel-top panel-bottom app-window picture-in-picture proportions scan alarm-clock-off calendar-plus calendar-x moon-star cloud-drizzle", " ")) do
+		ICONS[name] = 575 + i
+	end
+end
+local function icon(parent, name, x, y, size)
+	local n = ICONS[name]
+	local id = ({ICON_ID, ICON2_ID, ICON3_ID, ICON4_ID, ICON5_ID, ICON6_ID, ICON7_ID, ICON8_ID, ICON9_ID, ICON10_ID})[math.floor(n / 64) + 1]
+	n = n % 64
+	return make("ImageLabel", parent, {
+		Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(size, size), BackgroundTransparency = 1,
+		Image = "rbxassetid://" .. id,
+		ImageRectOffset = Vector2.new((n % 8) * 128, math.floor(n / 8) * 128), ImageRectSize = Vector2.new(128, 128),
+	})
+end
+
+-- Thu menu lại rồi mới ẩn
+local function shrink(done)
+	local t = TweenService:Create(mainScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Scale = 0})
+	t.Completed:Once(done)
+	t:Play()
+end
+
+-- Thanh bên
+local side = glass(main, 6, 6, 160, 288, 22, 0.9)
+local LOGO = "rbxassetid://84907176530796" -- logo của hub
+local logo = make("ImageLabel", side, {
+	Position = UDim2.fromOffset(6, 2), Size = UDim2.fromOffset(58, 58),
+	BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Fit,
+})
+text(side, "My Menu", 70, 20, 17)
+-- Tiêu đề và nút
+local title = text(main, "Home", 184, 16, 24)
+local mini = glass(main, 414, 12, 34, 34, 17, 0.82, "TextButton")
+local close = glass(main, 456, 12, 34, 34, 17, 0.82, "TextButton")
+-- Dấu trừ vẽ bằng một thanh nhỏ, chữ X canh giữa nút
+make("Frame", mini, {
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(14, 3), BackgroundColor3 = WHITE, BorderSizePixel = 0,
+})
+local x = text(close, "X", 0, 0, 18)
+x.Size = UDim2.fromScale(1, 1)
+x.TextXAlignment = Enum.TextXAlignment.Center
+if ICON_ID ~= "" then -- thay dấu trừ và chữ X bằng icon
+	mini:FindFirstChildOfClass("Frame").Visible = false
+	x.Visible = false
+	icon(mini, "Mini", 7, 7, 20)
+	icon(close, "Close", 7, 7, 20)
+end
+close.Activated:Connect(function() shrink(function() gui:Destroy() end) end)
+-- Thu nhỏ: ẩn menu, hiện nút vuông bo tròn để bật / tắt menu
+local reopen = glass(gui, 0, 0, 56, 56, 16, 0.5, "TextButton")
+reopen.AnchorPoint = Vector2.new(0.5, 0.5)
+reopen.Position = UDim2.fromOffset(40, 100) -- góc trên bên trái
+reopen.Visible = false
+make("ImageLabel", reopen, {
+	Position = UDim2.fromOffset(5, 5), Size = UDim2.fromOffset(46, 46),
+	BackgroundTransparency = 1, Image = LOGO, ScaleType = Enum.ScaleType.Fit,
+})
+
+local menuOpen = true
+local turn = 0 -- bấm liên tục thì hiệu ứng cũ tự huỷ
+local blob
+
+-- cục kính trung gian bay giữa menu và nút bật tắt
+local function makeBlob(pos, w, h, radius)
+	if blob then blob:Destroy() end
+	blob = glass(gui, 0, 0, w, h, 0, 0.45)
+	blob.AnchorPoint = Vector2.new(0.5, 0.5)
+	blob.Position = pos
+	blob.ZIndex = 5
+	blob:FindFirstChildOfClass("UICorner").CornerRadius = radius
+	return blob
+end
+
+-- menu co thành cục tròn nhỏ rồi bay tới nút
+local function hideMenu()
+	menuOpen = false
+	turn += 1
+	local mine = turn
+	local k = mainScale.Scale
+	local b = makeBlob(UDim2.fromScale(0.5, 0.5), main.Size.X.Offset * k, main.Size.Y.Offset * k, UDim.new(0, 26 * k))
+	main.Visible = false
+	tween(b, 0.3, {Size = UDim2.fromOffset(30, 30)})
+	tween(b:FindFirstChildOfClass("UICorner"), 0.2, {CornerRadius = UDim.new(0.5, 0)})
+	task.delay(0.28, function()
+		if mine ~= turn then return end
+		tween(b, 0.35, {Position = reopen.Position}, Enum.EasingStyle.Quad)
+		task.delay(0.35, function()
+			if mine == turn then b:Destroy() end
+		end)
+	end)
+end
+
+-- ngược lại: cục tròn bay từ nút ra giữa rồi nở thành menu
+local function showMenu()
+	menuOpen = true
+	turn += 1
+	local mine = turn
+	local b = makeBlob(reopen.Position, 30, 30, UDim.new(0.5, 0))
+	tween(b, 0.3, {Position = UDim2.fromScale(0.5, 0.5)}, Enum.EasingStyle.Quad)
+	task.delay(0.3, function()
+		if mine ~= turn then return end
+		local k = menuScale()
+		tween(b, 0.35, {Size = UDim2.fromOffset(main.Size.X.Offset * k, main.Size.Y.Offset * k), BackgroundTransparency = 0.85}, Enum.EasingStyle.Back)
+		tween(b:FindFirstChildOfClass("UICorner"), 0.25, {CornerRadius = UDim.new(0, 26 * k)})
+		task.delay(0.35, function()
+			if mine ~= turn then return end
+			b:Destroy()
+			mainScale.Scale = menuScale()
+			main.Visible = true
+		end)
+	end)
+end
+
+-- kéo nút bật tắt đi đâu thì nằm ở đó
+local UserInput = game:GetService("UserInputService")
+local drag, dragStart, dragFrom
+local moved = false
+local function keepInside(px, py)
+	local screen = gui.AbsoluteSize
+	return UDim2.fromOffset(
+		math.clamp(px, 28, math.max(28, screen.X - 28)),
+		math.clamp(py, 28, math.max(28, screen.Y - 28)))
+end
+reopen.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		drag, dragStart, dragFrom, moved = input, input.Position, reopen.Position, false
+	end
+end)
+local dragMove = UserInput.InputChanged:Connect(function(input)
+	if not drag then return end
+	local mouse = drag.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+	if not (mouse or input == drag) then return end
+	local d = input.Position - dragStart
+	if math.abs(d.X) + math.abs(d.Y) > 8 then moved = true end
+	if moved then
+		reopen.Position = keepInside(dragFrom.X.Offset + d.X, dragFrom.Y.Offset + d.Y)
+	end
+end)
+local dragEnd = UserInput.InputEnded:Connect(function(input)
+	if drag and input.UserInputType == drag.UserInputType then drag = nil end
+end)
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() -- xoay màn hình không bị mất nút
+	reopen.Position = keepInside(reopen.Position.X.Offset, reopen.Position.Y.Offset)
+end)
+gui.Destroying:Connect(function()
+	dragMove:Disconnect()
+	dragEnd:Disconnect()
+end)
+
+mini.Activated:Connect(function()
+	reopen.Visible = true
+	hideMenu()
+end)
+reopen.Activated:Connect(function()
+	if moved then return end -- vừa kéo xong thì không bật / tắt
+	if menuOpen then hideMenu() else showMenu() end
+end)
+
+-- Mỗi tab là một trang riêng
+local tabs = {
+	{name = "Home", rows = {}}, -- trang thông tin, dựng ở phía dưới
+	{name = "Test", rows = {"Bật / Tắt"}},
+	-- Setting luôn để cuối: thêm tab mới thì thêm ở phía trên dòng này
+	{name = "Setting", rows = {}},
+}
+local pages, buttons = {}, {}
+
+-- miếng kính lướt giữa các tab (tạo trước nút nên nằm dưới chữ)
+local pill = glass(side, 0, 0, 144, 36, 18, 0.75)
+pill.AnchorPoint = Vector2.new(0.5, 0.5)
+pill.Position = UDim2.fromOffset(80, 80)
+
+-- thông tin người chơi ở dưới các tab
+make("Frame", side, {
+	Position = UDim2.fromOffset(12, 250), Size = UDim2.fromOffset(136, 1),
+	BackgroundColor3 = WHITE, BackgroundTransparency = 0.6, BorderSizePixel = 0,
+})
+local avatar = make("ImageLabel", side, {
+	Position = UDim2.fromOffset(12, 253), Size = UDim2.fromOffset(32, 32),
+	BackgroundColor3 = WHITE, BackgroundTransparency = 0.8, BorderSizePixel = 0,
+	Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150",
+})
+make("UICorner", avatar, {CornerRadius = UDim.new(1, 0)})
+for _, info in ipairs({
+	{str = player.DisplayName, y = 253, size = 14},
+	{str = "@" .. player.Name, y = 270, size = 12},
+	}) do
+	local label = text(side, info.str, 50, info.y, info.size)
+	label.Size = UDim2.fromOffset(104, info.size + 4)
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+end
+
+
+local function addRow(page, name, i)
+	local row = glass(page, 0, (i - 1) * 56, 312, 48, 18, 0.9)
+	local rowText = text(row, name, 16, 13, 16)
+	if ICON_ID ~= "" and ICONS[name] then
+		icon(row, name, 14, 13, 22)
+		rowText.Position = UDim2.fromOffset(46, 13)
+	end
+	local sw = glass(row, 244, 10, 56, 28, 14, 0.75, "TextButton")
+	sw.Name = "Switch"
+	local knob = glass(sw, 18, 14, 30, 22, 11, 0)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.BackgroundColor3 = WHITE
+	liquid(knob, 18, 38)
+	local on = false
+	local shown = false -- màu đang hiện
+	local function paint(v)
+		if v == shown then return end
+		shown = v
+		tween(sw, 0.35, {
+			BackgroundColor3 = v and Color3.fromRGB(60, 200, 110) or Color3.fromRGB(200, 205, 215),
+			BackgroundTransparency = v and 0.1 or 0.75,
+		}, Enum.EasingStyle.Sine)
+	end
+	local function set(v)
+		on = v
+		tween(knob, 0.3, {Position = UDim2.fromOffset(on and 38 or 18, 14)}) -- cục trắng lướt sang
+		paint(on)
+	end
+
+	-- bấm để đổi, hoặc giữ rồi kéo cục trắng
+	local input_, startX, dragged
+	local press, lifted = 0, false -- press: đếm lần nhấn | lifted: đã phóng to chưa
+	local function raise()
+		if not lifted then lifted = true; lift(knob, true) end
+	end
+	local uis = game:GetService("UserInputService")
+	sw.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			input_, startX, dragged = input, input.Position.X, false
+			press += 1
+			local mine = press
+			task.delay(0.18, function() -- giữ quá 0.18 giây mới phóng to
+				if input_ and press == mine then raise() end
+			end)
+		end
+	end)
+	local moveConn = uis.InputChanged:Connect(function(input)
+		if not input_ then return end
+		local mouse = input_.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+		if not (mouse or input == input_) then return end
+		local dx = (input.Position.X - startX) * 56 / sw.AbsoluteSize.X
+		if math.abs(dx) > 7 then dragged = true; raise() end -- kéo thì phóng to luôn
+		if dragged then
+			knob.Position = UDim2.fromOffset(math.clamp((on and 38 or 18) + dx, 18, 38), 14)
+			paint(knob.Position.X.Offset > 28) -- qua nửa là đổi màu ngay
+		end
+	end)
+	local endConn = uis.InputEnded:Connect(function(input)
+		if not input_ or input.UserInputType ~= input_.UserInputType then return end
+		input_ = nil
+		if lifted then lifted = false; lift(knob, false) end
+		if dragged then
+			set(knob.Position.X.Offset > 28)
+		else
+			set(not on)
+		end
+	end)
+	local function disconnect()
+		moveConn:Disconnect()
+		endConn:Disconnect()
+	end
+	gui.Destroying:Connect(disconnect)
+	row.Destroying:Connect(disconnect)
+	return row
+end
+
+local off, tabW, current = Vector2.zero, 144, 1 -- đổi theo kiểu và vị trí danh sách tab
+local function tabPos(i) return 80, 42 + i * 38 end
+local function open(index)
+	current = index
+	title.Text = tabs[index].name
+	title.Position = UDim2.fromOffset(184 + off.X, 30 + off.Y)
+	title.TextTransparency = 1
+	tween(title, 0.3, {Position = UDim2.fromOffset(184 + off.X, 16 + off.Y), TextTransparency = 0})
+	-- từng hàng trượt vào lần lượt
+	for _, row in ipairs(pages[index]:GetChildren()) do
+		if row:IsA("GuiObject") then
+			local y = row.Position.Y.Offset
+			-- nhớ vị trí ngang gốc để các ô nằm cạnh nhau không bị dồn về lề trái
+			local x = row:GetAttribute("BaseX") or row.Position.X.Offset
+			row:SetAttribute("BaseX", x)
+			row.Position = UDim2.fromOffset(x + 10, y)
+			tween(row, 0.4, {Position = UDim2.fromOffset(x, y)}, Enum.EasingStyle.Quint, y / 1000)
+		end
+	end
+	for i, page in ipairs(pages) do
+		page.Visible = i == index
+		buttons[i].BackgroundTransparency = 1
+		buttons[i]:FindFirstChildOfClass("UIStroke").Enabled = false
+	end
+	-- lướt tới tab mới: giãn ra rồi co lại
+	tween(pill, 0.45, {Position = UDim2.fromOffset(tabPos(index))}, Enum.EasingStyle.Back)
+	tween(pill, 0.15, {Size = UDim2.fromOffset(tabW + 10, 52), BackgroundTransparency = 0.6}, Enum.EasingStyle.Sine)
+	task.delay(0.18, function()
+		tween(pill, 0.35, {Size = UDim2.fromOffset(tabW, 36), BackgroundTransparency = 0.75}, Enum.EasingStyle.Back)
+	end)
+end
+
+for i, tab in ipairs(tabs) do
+	pages[i] = make("Frame", main, {
+		Position = UDim2.fromOffset(176, 60), Size = UDim2.fromOffset(312, 224),
+		BackgroundTransparency = 1,
+	})
+	if tab.name == "Test" or tab.name == "Setting" then -- trang dài hơn nên cho cuộn
+		pages[i]:Destroy()
+		pages[i] = make("ScrollingFrame", main, {
+			Position = UDim2.fromOffset(174, 58), Size = UDim2.fromOffset(316, 228),
+			BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+			ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(),
+		})
+		make("UIPadding", pages[i], {PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2)})
+	end
+	for j, name in ipairs(tab.rows) do addRow(pages[i], name, j) end
+
+	buttons[i] = glass(side, 8, 24 + i * 38, 144, 36, 18, 1, "TextButton")
+	local label = text(buttons[i], tab.name, 16, 7, 16)
+	if ICON_ID ~= "" then
+		icon(buttons[i], tab.name, 14, 8, 20)
+		label.Position = UDim2.fromOffset(44, 7)
+		label.Size = UDim2.fromOffset(96, 22)
+	end
+	buttons[i].Activated:Connect(function() open(i) end)
+end
+-- ===== TAB HOME: người chơi, game, executor =====
+do
+	local home = pages[1]
+	local Players = game:GetService("Players")
+
+	local function line(parent, str, px, py, w, size)
+		local l = text(parent, str, px, py, size)
+		l.Size = UDim2.fromOffset(w, size + 4)
+		l.TextTruncate = Enum.TextTruncate.AtEnd
+		return l
+	end
+	local function picture(parent, px, py, size, radius, image)
+		local img = make("ImageLabel", parent, {
+			Position = UDim2.fromOffset(px, py), Size = UDim2.fromOffset(size, size),
+			BackgroundColor3 = WHITE, BackgroundTransparency = 0.8, BorderSizePixel = 0, Image = image,
+		})
+		make("UICorner", img, {CornerRadius = UDim.new(0, radius)})
+		return img
+	end
+
+	-- thẻ người chơi
+	local me = glass(home, 0, 0, 312, 64, 18, 0.9)
+	picture(me, 8, 8, 48, 24, "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150")
+	line(me, player.DisplayName, 66, 5, 236, 16)
+	line(me, "@" .. player.Name .. "  •  ID: " .. player.UserId, 66, 25, 236, 13)
+	line(me, "Tuổi tài khoản: " .. player.AccountAge .. " ngày", 66, 43, 236, 13)
+
+	-- thẻ game đang chơi
+	local card = glass(home, 0, 70, 312, 80, 18, 0.9)
+	picture(card, 8, 8, 64, 14, "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150")
+	local gameName = line(card, "Đang tải tên game...", 84, 8, 218, 16)
+	line(card, "Place ID: " .. game.PlaceId, 84, 33, 218, 13)
+	local count = line(card, "", 84, 55, 218, 13)
+	local function updateCount()
+		count.Text = "Người trong server: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+	end
+	local added = Players.PlayerAdded:Connect(updateCount)
+	local removed = Players.PlayerRemoving:Connect(function() task.defer(updateCount) end)
+	gui.Destroying:Connect(function()
+		added:Disconnect()
+		removed:Disconnect()
+	end)
+	updateCount()
+	task.spawn(function() -- lấy tên game, không làm đứng menu
+		local ok, info = pcall(function()
+			return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+		end)
+		gameName.Text = ok and info.Name or game.Name
+	end)
+
+	-- executor
+	local executor = "Không có"
+	local get = identifyexecutor or getexecutorname
+	if get then
+		local ok, name, version = pcall(get)
+		if ok and name then
+			executor = tostring(name) .. (version and (" " .. tostring(version)) or "")
+		end
+	end
+	-- thiết bị đang dùng
+	local function detectDevice()
+		local input = game:GetService("UserInputService")
+		if input.VREnabled then return "Kính VR", "glasses" end
+		if game:GetService("GuiService"):IsTenFootInterface() then return "Console", "gamepad-2" end
+		if input.TouchEnabled and not input.KeyboardEnabled then
+			local screen = workspace.CurrentCamera.ViewportSize
+			if math.min(screen.X, screen.Y) >= 600 then return "Máy tính bảng", "tablet" end
+			return "Điện thoại", "smartphone"
+		end
+		return "Máy tính", "monitor"
+	end
+	local function smallCard(px, py, w, iconName)
+		local f = glass(home, px, py, w, 32, 14, 0.9)
+		-- chưa up tấm chứa icon thì dùng tạm icon info
+		icon(f, ICONS[iconName] and iconName or "info", 10, 7, 18)
+		return line(f, "", 34, 7, w - 40, 13)
+	end
+
+	local device, deviceIcon = detectDevice()
+	smallCard(0, 156, 153, deviceIcon).Text = device
+
+	local played = smallCard(159, 156, 153, "clock")
+	task.spawn(function() -- time() đếm từ lúc client vào game
+		while gui.Parent do
+			local t = math.floor(time())
+			played.Text = string.format("Đã chơi %02d:%02d:%02d", t // 3600, t // 60 % 60, t % 60)
+			task.wait(1)
+		end
+	end)
+
+	smallCard(0, 192, 312, "rocket").Text = "Executor: " .. executor
+end
+
+-- Tab Test: nút bấm và thanh kéo (công tắc đã có sẵn ở hàng đầu)
+local UIS = game:GetService("UserInputService")
+local test
+for i, tab in ipairs(tabs) do
+	if tab.name == "Test" then test = pages[i] end
+end
+
+local btnRow = glass(test, 0, 56, 312, 48, 18, 0.9)
+local count = text(btnRow, "Đã bấm: 0", 16, 13, 16)
+local btn = glass(btnRow, 220, 8, 80, 32, 16, 0.75, "TextButton")
+text(btn, "Bấm", 25, 5, 16)
+local n = 0
+btn.Activated:Connect(function()
+	n += 1
+	count.TextSize = 21 * textFactor()
+	tween(count, 0.25, {TextSize = 16 * textFactor()})
+	count.Text = "Đã bấm: " .. n
+end)
+
+local sliderRow = glass(test, 0, 112, 312, 72, 18, 0.9)
+local value = text(sliderRow, "Giá trị: 50", 16, 10, 16)
+local hit = make("TextButton", sliderRow, {
+	Position = UDim2.fromOffset(16, 36), Size = UDim2.fromOffset(280, 30),
+	BackgroundTransparency = 1, Text = "",
+})
+local track = glass(hit, 0, 11, 280, 8, 4, 0.6)
+local fill = glass(track, 0, 0, 140, 8, 4, 0.1)
+fill.BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+local handle = glass(hit, 140, 15, 30, 22, 11, 0)
+handle.AnchorPoint = Vector2.new(0.5, 0.5)
+
+handle.BackgroundColor3 = WHITE
+liquid(handle, 15, 265)
+
+local dragging -- input đang kéo (chuột hoặc ngón tay)
+local function setFrom(x)
+	local a = math.clamp(((x - track.AbsolutePosition.X) / track.AbsoluteSize.X * 280 - 15) / 250, 0, 1)
+	tween(fill, 0.12, {Size = UDim2.fromOffset(a * 250 + 15, 8)})
+	tween(handle, 0.12, {Position = UDim2.fromOffset(a * 250 + 15, 15)})
+	value.Text = "Giá trị: " .. math.round(a * 100)
+end
+hit.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = input
+		test.ScrollingEnabled = false
+		lift(handle, true)
+
+		setFrom(input.Position.X)
+	end
+end)
+local moved = UIS.InputChanged:Connect(function(input)
+	if not dragging then return end
+	local mouse = dragging.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+	if mouse or input == dragging then setFrom(input.Position.X) end
+end)
+local ended = UIS.InputEnded:Connect(function(input)
+	if dragging and input.UserInputType == dragging.UserInputType then
+		dragging = nil
+		test.ScrollingEnabled = true
+		lift(handle, false)
+	end
+end)
+gui.Destroying:Connect(function()
+	moved:Disconnect()
+	ended:Disconnect()
+end)
+-- ===== TÌM ICON =====
+local searchRow = glass(test, 0, 192, 312, 40, 16, 0.85)
+icon(searchRow, "search", 12, 10, 20)
+local box = make("TextBox", searchRow, {
+	Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -52, 1, 0),
+	BackgroundTransparency = 1, Text = "", PlaceholderText = "Tìm icon (vd: star, cat...)",
+	TextColor3 = WHITE, PlaceholderColor3 = Color3.fromRGB(215, 220, 230), TextSize = 15,
+	Font = Enum.Font.BuilderSansBold, TextXAlignment = Enum.TextXAlignment.Left,
+	ClearTextOnFocus = false,
+})
+local result = text(test, "", 4, 238, 13)
+result.Size = UDim2.fromOffset(304, 19)
+result.TextTruncate = Enum.TextTruncate.AtEnd
+
+local grid = make("Frame", test, {
+	Position = UDim2.fromOffset(0, 262), Size = UDim2.fromOffset(312, 0), BackgroundTransparency = 1,
+})
+make("UIGridLayout", grid, {
+	CellSize = UDim2.fromOffset(46, 46), CellPadding = UDim2.fromOffset(7, 7),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+})
+
+-- gom tên theo số ô (một ô có thể có hai tên, vd Menu và Misc)
+local names = {}
+for name, num in pairs(ICONS) do
+	names[num] = names[num] and (names[num] .. ", " .. name) or name
+end
+local tiles = {}
+local picked, onPick = "star", nil -- icon đang chọn cho nút mới
+for num = 0, 639 do
+	local all = names[num]
+	if all then table.insert(tiles, {num = num, all = all, name = string.lower(all)}) end
+end
+
+-- chỉ tạo ô khi cần hiện, cuộn tới đâu nạp tới đó
+local PAGE = 48
+local matched, loaded = {}, 0
+
+local function makeTile(t)
+	local first = string.split(t.all, ", ")[1]
+	local tile = glass(grid, 0, 0, 46, 46, 12, 0.85, "TextButton")
+	tile.LayoutOrder = t.num
+	icon(tile, first, 11, 11, 24)
+	tile.Activated:Connect(function()
+		result.Text = "Đã chọn: " .. t.all .. " (số " .. t.num .. ")"
+		picked = first
+		if onPick then onPick() end
+	end)
+	animate(tile)
+	t.button = tile
+end
+
+local function loadMore()
+	local last = math.min(loaded + PAGE, #matched)
+	for i = loaded + 1, last do
+		local t = matched[i]
+		if t.button then t.button.Visible = true else makeTile(t) end
+	end
+	loaded = last
+	local height = math.ceil(loaded / 6) * 53
+	local delta = height - grid.Size.Y.Offset
+	grid.Size = UDim2.fromOffset(312, height)
+	test.CanvasSize = UDim2.fromOffset(0, math.max(0, test.CanvasSize.Y.Offset + delta))
+end
+
+local function filter()
+	local key = string.lower((box.Text:gsub("^%s+", ""):gsub("%s+$", "")))
+	matched = {}
+	for _, t in ipairs(tiles) do
+		if t.button then t.button.Visible = false end
+		if string.find(t.name, key, 1, true) then table.insert(matched, t) end
+	end
+	loaded = 0
+	loadMore()
+	result.Text = #matched > 0 and ("Có " .. #matched .. " icon") or "Không tìm thấy icon nào"
+end
+
+test:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+	if not test.Visible or loaded >= #matched then return end
+	if grid.AbsolutePosition.Y + grid.AbsoluteSize.Y <= test.AbsolutePosition.Y + test.AbsoluteSize.Y + 100 then
+		loadMore()
+	end
+end)
+box:GetPropertyChangedSignal("Text"):Connect(filter)
+filter()
+
+-- ===== TEST: tự thêm nút =====
+do
+	local TYPES = {"Bật / Tắt", "Nút bấm", "Thanh kéo"}
+	local kind = 1
+	local custom = {} -- các nút đã thêm
+
+	local creator = glass(test, 0, 248, 312, 132, 18, 0.9)
+	creator.Name = "Creator"
+	local preview = glass(creator, 10, 10, 36, 36, 12, 0.75, "TextButton")
+	local previewIcon
+	onPick = function()
+		if previewIcon then previewIcon:Destroy() end
+		previewIcon = icon(preview, picked, 7, 7, 22)
+	end
+	onPick()
+	preview.Activated:Connect(function() -- cuộn xuống lưới để chọn icon
+		test.CanvasPosition = Vector2.new(0, searchRow.Position.Y.Offset)
+		result.Text = "Bấm một icon bên dưới để chọn, rồi kéo lên"
+	end)
+
+	local nameBg = glass(creator, 54, 10, 248, 36, 12, 0.85)
+	local nameBox = make("TextBox", nameBg, {
+		Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0),
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Tên nút...",
+		TextColor3 = WHITE, PlaceholderColor3 = Color3.fromRGB(215, 220, 230), TextSize = 15,
+		Font = Enum.Font.BuilderSansBold, TextXAlignment = Enum.TextXAlignment.Left,
+		ClearTextOnFocus = false, ClipsDescendants = true,
+	})
+
+	local function labelButton(parent, str, px, py, w, h)
+		local b = glass(parent, px, py, w, h, 12, 0.75, "TextButton")
+		local t = text(b, str, 0, 0, 14)
+		t.Size = UDim2.fromScale(1, 1)
+		t.TextXAlignment = Enum.TextXAlignment.Center
+		return b, t
+	end
+
+	local typeButtons = {}
+	local function paintTypes()
+		for i, b in ipairs(typeButtons) do
+			b.BackgroundColor3 = i == kind and Color3.fromRGB(60, 200, 110) or Color3.fromRGB(200, 205, 215)
+			b.BackgroundTransparency = i == kind and 0.15 or 0.75
+		end
+	end
+	for i, name in ipairs(TYPES) do
+		typeButtons[i] = labelButton(creator, name, 10 + (i - 1) * 99, 54, 94, 30)
+		typeButtons[i].Activated:Connect(function()
+			kind = i
+			paintTypes()
+		end)
+	end
+	paintTypes()
+
+	-- ===== danh sách chọn =====
+	local OPTIONS = {"Lựa chọn 1", "Lựa chọn 2", "Lựa chọn 3", "Lựa chọn 4"} -- đổi tên ở đây
+	local listRow = glass(test, 0, 192, 312, 48, 18, 0.9)
+	listRow.ClipsDescendants = true
+	local listText = text(listRow, "Danh sách: chưa chọn", 16, 13, 16)
+	listText.Size = UDim2.fromOffset(250, 22)
+	local arrow = icon(listRow, "chevron-down", 274, 14, 20)
+	local header = make("TextButton", listRow, {
+		Name = "Area", Size = UDim2.fromOffset(312, 48), BackgroundTransparency = 1, Text = "",
+	})
+	local choices = {}
+	local listOpen = false
+	local relayout -- khai báo trước để danh sách gọi được
+
+	local function setOpen(v)
+		listOpen = v
+		local h = v and 52 + #choices * 36 + 4 or 48
+		tween(listRow, 0.35, {Size = UDim2.fromOffset(312, h)}, v and Enum.EasingStyle.Back or Enum.EasingStyle.Quint)
+		tween(arrow, 0.3, {Rotation = v and 180 or 0})
+		for i, b in ipairs(choices) do -- từng dòng trượt vào lần lượt
+			local x, y = b:GetAttribute("HomeX") or b.Position.X.Offset, b.Position.Y.Offset
+			b:SetAttribute("HomeX", x)
+			if v then
+				b.Visible = true
+				b.Position = UDim2.fromOffset(x + 40, y)
+				tween(b, 0.35, {Position = UDim2.fromOffset(x, y)}, Enum.EasingStyle.Back, i * 0.04)
+			end
+		end
+		if not v then
+			task.delay(0.3, function()
+				if not listOpen then
+					for _, b in ipairs(choices) do b.Visible = false end
+				end
+			end)
+		end
+		relayout(true, h)
+	end
+
+	for i, name in ipairs(OPTIONS) do
+		local b = glass(listRow, 10, 52 + (i - 1) * 36, 292, 32, 12, 0.8, "TextButton")
+		b.Visible = false
+		local t = text(b, name, 14, 0, 15)
+		t.Size = UDim2.new(1, -24, 1, 0)
+		choices[i] = b
+		b.Activated:Connect(function()
+			if not listOpen then return end
+			listText.Text = "Danh sách: " .. name
+			for j, other in ipairs(choices) do
+				tween(other, 0.2, {
+					BackgroundColor3 = j == i and Color3.fromRGB(60, 200, 110) or Color3.fromRGB(200, 205, 215),
+					BackgroundTransparency = j == i and 0.15 or 0.8,
+				})
+			end
+			task.delay(0.2, function() setOpen(false) end)
+		end)
+	end
+	header.Activated:Connect(function() setOpen(not listOpen) end)
+
+	function relayout(smooth, listHeight)
+		local function place(o, px, py)
+			if smooth then
+				tween(o, 0.35, {Position = UDim2.fromOffset(px, py)})
+			else
+				o.Position = UDim2.fromOffset(px, py)
+			end
+		end
+		local top = 192 + (listHeight or (listOpen and 52 + #choices * 36 + 4 or 48)) + 8
+		place(creator, 0, top)
+		local y = top + 140
+		for _, row in ipairs(custom) do
+			if row.Position.Y.Offset == 0 then -- hàng mới: trượt từ phải vào
+				row:SetAttribute("BaseX", 0)
+				row.Position = UDim2.fromOffset(320, y)
+			end
+			tween(row, 0.35, {Position = UDim2.fromOffset(0, y)})
+			y += row.Size.Y.Offset + 8
+		end
+		place(searchRow, 0, y)
+		place(result, 4, y + 46)
+		place(grid, 0, y + 70)
+		test.CanvasSize = UDim2.fromOffset(0, y + 76 + grid.Size.Y.Offset)
+	end
+
+	local function title(row, str, iconName, y)
+		icon(row, iconName, 14, y, 22)
+		local l = text(row, str, 46, y, 16)
+		l.Size = UDim2.fromOffset(140, 22)
+		l.TextTruncate = Enum.TextTruncate.AtEnd
+		return l
+	end
+
+	local function makeToggle(name, iconName)
+		local row = addRow(test, "", 1)
+		row:FindFirstChildOfClass("TextLabel"):Destroy()
+		title(row, name, iconName, 13)
+		row.Switch.Position = UDim2.fromOffset(204, 10)
+		return row
+	end
+	local function makeButton(name, iconName)
+		local row = glass(test, 0, 0, 312, 48, 18, 0.9)
+		title(row, name, iconName, 13)
+		local b, t = labelButton(row, "Ấn", 190, 8, 72, 32)
+		local n = 0
+		b.Activated:Connect(function()
+			n += 1
+			t.Text = "Ấn: " .. n
+			t.TextSize = 19 * textFactor()
+			tween(t, 0.25, {TextSize = 14 * textFactor()})
+		end)
+		return row
+	end
+	local function makeSlider(name, iconName)
+		local row = glass(test, 0, 0, 312, 72, 18, 0.9)
+		local label = title(row, name, iconName, 10)
+		label.Size = UDim2.fromOffset(150, 22)
+		local number = text(row, "50", 204, 10, 15)
+		number.Size = UDim2.fromOffset(56, 22)
+		number.TextXAlignment = Enum.TextXAlignment.Right
+		local area = make("TextButton", row, {
+			Name = "Area",
+			Position = UDim2.fromOffset(16, 36), Size = UDim2.fromOffset(280, 30),
+			BackgroundTransparency = 1, Text = "",
+		})
+		local line = glass(area, 0, 11, 280, 8, 4, 0.6)
+		local filled = glass(line, 0, 0, 140, 8, 4, 0.1)
+		filled.BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+		-- cục kính giống hệt thanh kéo ở trên
+		local knob = glass(area, 140, 15, 30, 22, 11, 0)
+		knob.AnchorPoint = Vector2.new(0.5, 0.5)
+		knob.BackgroundColor3 = WHITE
+		liquid(knob, 15, 265)
+
+		local held
+		local function move(px)
+			local a = math.clamp(((px - line.AbsolutePosition.X) / line.AbsoluteSize.X * 280 - 15) / 250, 0, 1)
+			tween(filled, 0.12, {Size = UDim2.fromOffset(a * 250 + 15, 8)})
+			tween(knob, 0.12, {Position = UDim2.fromOffset(a * 250 + 15, 15)})
+			number.Text = tostring(math.round(a * 100))
+		end
+		area.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				held = input
+				test.ScrollingEnabled = false
+				lift(knob, true) -- giữ thì phóng to thành kính
+				move(input.Position.X)
+			end
+		end)
+		local c1 = UIS.InputChanged:Connect(function(input)
+			if not held then return end
+			local mouse = held.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement
+			if mouse or input == held then move(input.Position.X) end
+		end)
+		local c2 = UIS.InputEnded:Connect(function(input)
+			if held and input.UserInputType == held.UserInputType then
+				held = nil
+				test.ScrollingEnabled = true
+				lift(knob, false) -- thả ra thì trắng lại
+			end
+		end)
+		local function disconnect()
+			c1:Disconnect()
+			c2:Disconnect()
+		end
+		row.Destroying:Connect(disconnect)
+		gui.Destroying:Connect(disconnect)
+		return row
+	end
+
+	local add, addText = labelButton(creator, "+ Thêm vào tab Test", 10, 92, 292, 30)
+	add.Activated:Connect(function()
+		local name = (nameBox.Text:gsub("^%s+", ""):gsub("%s+$", ""))
+		if name == "" then
+			addText.Text = "Nhập tên nút trước đã"
+			task.delay(1.5, function() addText.Text = "+ Thêm vào tab Test" end)
+			return
+		end
+		local row = ({makeToggle, makeButton, makeSlider})[kind](name, picked)
+		local remove = labelButton(row, "X", 270, kind == 3 and 8 or 10, 30, 28)
+		remove.Activated:Connect(function()
+			local at = table.find(custom, row)
+			if not at then return end -- đang xoá rồi
+			table.remove(custom, at)
+			test.ScrollingEnabled = true
+			tween(row, 0.25, {Position = UDim2.fromOffset(320, row.Position.Y.Offset)})
+			task.delay(0.25, function()
+				row:Destroy()
+				relayout()
+			end)
+		end)
+		table.insert(custom, row)
+		nameBox.Text = ""
+		relayout()
+		for _, d in ipairs(row:GetDescendants()) do animate(d) end
+		tween(test, 0.35, {CanvasPosition = Vector2.new(0, math.max(0, row.Position.Y.Offset - 100))})
+	end)
+	relayout()
+end
+
+-- ===== SETTING: chỉnh kích thước menu =====
+local function tabIndex(name)
+	for i, tab in ipairs(tabs) do
+		if tab.name == name then return i end
+	end
+end
+do
+	local function stepper(y, show, change)
+		local row = glass(pages[tabIndex("Setting")], 0, y, 312, 52, 18, 0.9)
+		local label = text(row, "", 16, 15, 16)
+		label.Size = UDim2.fromOffset(190, 22)
+		local function refresh() label.Text = show() end
+		for _, info in ipairs({{210, "-", -1}, {260, "+", 1}}) do
+			local b = glass(row, info[1], 9, 44, 34, 14, 0.75, "TextButton")
+			local t = text(b, info[2], 0, 0, 22)
+			t.Size = UDim2.fromScale(1, 1)
+			t.TextXAlignment = Enum.TextXAlignment.Center
+			b.Activated:Connect(function()
+				change(info[3])
+				refresh()
+			end)
+		end
+		gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh)
+		refresh()
+		return refresh
+	end
+	local function changeSize(dir)
+		maximized = false -- chỉnh cỡ tay thì thoát toàn màn hình
+		if dir > 0 and menuScale() < MENU_SIZE - 0.01 then return end -- đã to hết cỡ
+		local from = dir < 0 and menuScale() or MENU_SIZE
+		MENU_SIZE = math.clamp(math.round((from + dir * 0.1) * 10) / 10, 0.6, 1.8)
+		tween(mainScale, 0.25, {Scale = menuScale()})
+		refreshText()
+	end
+	local refreshSize = stepper(0, function()
+		local str = "Kích thước: " .. math.round(MENU_SIZE * 100) .. "%"
+		if menuScale() < MENU_SIZE - 0.01 then str ..= " (tối đa)" end -- màn hình không đủ chỗ
+		return str
+	end, changeSize)
+	-- một nút: phóng ra cả màn hình / về cỡ trước đó
+	local full = glass(main, 376, 12, 34, 34, 17, 0.82, "TextButton")
+	local grow = icon(full, "maximize", 7, 7, 20)
+	local back = icon(full, "minimize", 7, 7, 20)
+	local function showIcon()
+		grow.Visible = not maximized
+		back.Visible = maximized
+	end
+	showIcon()
+	full.Activated:Connect(function()
+		maximized = not maximized
+		showIcon()
+		tween(mainScale, 0.35, {Scale = menuScale()}, Enum.EasingStyle.Back)
+		refreshText()
+		refreshSize()
+	end)
+	-- bấm - / + trong Setting cũng thoát toàn màn hình nên đổi lại icon
+	mainScale:GetPropertyChangedSignal("Scale"):Connect(showIcon)
+	stepper(58, function()
+		return "Cỡ chữ: " .. math.round(FONT * 100) .. "%"
+	end, function(dir)
+		FONT = math.clamp(math.round((FONT + dir * 0.1) * 10) / 10, 0.7, 1.3)
+		refreshText()
+	end)
+end
+
+-- ===== TÌM KIẾM TRONG MENU =====
+do
+	-- thu gọn là cục tròn, neo mép phải nên mở ra sẽ dài về bên trái
+	local bar = glass(main, 368, 12, 34, 34, 17, 0.82)
+	bar.AnchorPoint = Vector2.new(1, 0)
+	icon(bar, "search", 8, 8, 18)
+	local input = make("TextBox", bar, {
+		Position = UDim2.fromOffset(32, 0), Size = UDim2.new(1, -40, 1, 0), Visible = false,
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Tìm...",
+		TextColor3 = WHITE, PlaceholderColor3 = Color3.fromRGB(215, 220, 230), TextSize = 15,
+		Font = Enum.Font.BuilderSansBold, TextXAlignment = Enum.TextXAlignment.Left,
+		ClearTextOnFocus = false, ClipsDescendants = true,
+	})
+	local drop = make("Frame", main, {
+		Position = UDim2.fromOffset(184, 52), Size = UDim2.fromOffset(304, 0), ZIndex = 20,
+		BackgroundColor3 = Color3.fromRGB(35, 40, 55), BackgroundTransparency = 0.05,
+		BorderSizePixel = 0, Visible = false, Active = true,
+	})
+	make("UICorner", drop, {CornerRadius = UDim.new(0, 14)})
+
+	-- {tên hiện ra, tab, vị trí y, vị trí x, từ khoá thêm}
+	local items = {
+		{"Thông tin người chơi", "Home", 0, 0, "nguoi choi tên ten id avatar tài khoản tai khoan"},
+		{"Game đang chơi", "Home", 70, 0, "server place người nguoi"},
+		{"Thiết bị", "Home", 156, 0, "thiet bi device điện thoại dien thoai máy tính may tinh"},
+		{"Thời gian đã chơi", "Home", 156, 159, "da choi giờ gio time"},
+		{"Executor", "Home", 192, 0, "exec"},
+		{"Bật / Tắt", "Test", 0, 0, "bat tat công tắc cong tac toggle"},
+		{"Nút bấm", "Test", 56, 0, "nut bam button"},
+		{"Thanh kéo", "Test", 112, 0, "thanh keo slider giá trị gia tri"},
+		{"Tìm icon", "Test", 192, 0, "tim icon"},
+		{"Danh sách chọn", "Test", 192, 0, "danh sach chon list dropdown"},
+		{"Thêm nút", "Test", 248, 0, "them nut tạo tao"},
+		{"Kích thước menu", "Setting", 0, 0, "kich thuoc size to nhỏ nho zoom"},
+		{"Cỡ chữ", "Setting", 58, 0, "co chu font text"},
+		{"Danh sách tab", "Setting", 116, 0, "danh sach tab kieu hien thi icon"},
+		{"Vị trí tab", "Setting", 208, 0, "vi tri trái phải trên dưới trai phai tren duoi dock"},
+	}
+	for _, tab in ipairs(tabs) do -- các công tắc trong Setting
+		if tab.name == "Setting" then
+			for j, name in ipairs(tab.rows) do
+				table.insert(items, {name, "Setting", (j - 1) * 56, 0, "cai dat cài đặt"})
+			end
+		end
+	end
+
+	local function close()
+		drop.Visible = false
+		for _, c in ipairs(drop:GetChildren()) do
+			if c:IsA("TextButton") then c:Destroy() end
+		end
+	end
+	local function goTo(item)
+		if item[1] == "Thêm nút" then -- ô này dời xuống khi danh sách đang mở
+			for _, row in ipairs(pages[tabIndex("Test")]:GetChildren()) do
+				if row.Name == "Creator" then item[3] = row.Position.Y.Offset end
+			end
+		end
+		local index = tabIndex(item[2])
+		input.Text = ""
+		input:ReleaseFocus()
+		open(index)
+		local page = pages[index]
+		if item[1] == "Tìm icon" then item[3] = searchRow.Position.Y.Offset end -- ô này đổi chỗ khi thêm nút
+		if page:IsA("ScrollingFrame") then page.CanvasPosition = Vector2.new(0, item[3]) end
+		for _, row in ipairs(page:GetChildren()) do
+			if row:IsA("GuiObject") and row.Position.Y.Offset == item[3]
+				and (row:GetAttribute("BaseX") or row.Position.X.Offset) == item[4] then
+				local stroke = row:FindFirstChildOfClass("UIStroke")
+				if stroke then -- nháy viền vàng để dễ thấy
+					tween(stroke, 0.3, {Color = Color3.fromRGB(255, 210, 60), Thickness = 4})
+					task.delay(1.2, function() tween(stroke, 0.5, {Color = WHITE, Thickness = 1.5}) end)
+				end
+			end
+		end
+	end
+	input:GetPropertyChangedSignal("Text"):Connect(function()
+		close()
+		local key = string.lower((input.Text:gsub("^%s+", ""):gsub("%s+$", "")))
+		if key == "" then return end
+		local count = 0
+		for _, item in ipairs(items) do
+			local hay = string.lower(item[1] .. " " .. item[2] .. " " .. item[5])
+			if count < 6 and string.find(hay, key, 1, true) then
+				local b = make("TextButton", drop, {
+					Position = UDim2.fromOffset(6, 6 + count * 34), Size = UDim2.fromOffset(292, 32),
+					BackgroundTransparency = 1, ZIndex = 21, Text = "  " .. item[1] .. "  •  " .. item[2],
+					TextColor3 = WHITE, TextSize = 15, Font = Enum.Font.BuilderSansBold,
+					TextXAlignment = Enum.TextXAlignment.Left,
+				})
+				b.Activated:Connect(function() goTo(item) end)
+				count += 1
+			end
+		end
+		if count == 0 then
+			make("TextButton", drop, {
+				Position = UDim2.fromOffset(6, 6), Size = UDim2.fromOffset(292, 32), ZIndex = 21,
+				BackgroundTransparency = 1, Text = "Không tìm thấy", TextColor3 = WHITE,
+				TextSize = 15, Font = Enum.Font.BuilderSansBold,
+			})
+		end
+		drop.Size = UDim2.fromOffset(304, 12 + math.max(count, 1) * 34)
+		drop.Visible = true
+	end)
+	-- ===== mở ra / thu nhỏ =====
+	local opener = make("TextButton", bar, {
+		Size = UDim2.fromOffset(34, 34), BackgroundTransparency = 1, Text = "",
+	})
+	local opened = false
+	local function expand()
+		opened = true
+		title.Visible = false -- nhường chỗ cho ô tìm kiếm
+		opener.Visible = false
+		input.Visible = true
+		tween(bar, 0.35, {Size = UDim2.fromOffset(138, 34)}, Enum.EasingStyle.Back)
+		input:CaptureFocus()
+	end
+	local function collapse()
+		if not opened then return end
+		opened = false
+		title.Visible = true
+		input.Text = "" -- đóng luôn bảng kết quả
+		input:ReleaseFocus()
+		input.Visible = false
+		opener.Visible = true
+		tween(bar, 0.25, {Size = UDim2.fromOffset(34, 34)})
+	end
+	opener.Activated:Connect(expand)
+	-- thoát bàn phím mà chưa gõ gì thì thu lại
+	input.FocusLost:Connect(function()
+		task.delay(0.2, function()
+			if input.Text == "" and not input:IsFocused() then collapse() end
+		end)
+	end)
+	-- bấm ra ngoài ô tìm kiếm và bảng kết quả thì thu lại
+	local outside = game:GetService("UserInputService").InputBegan:Connect(function(i)
+		if not opened then return end
+		if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+		for _, o in ipairs(player.PlayerGui:GetGuiObjectsAtPosition(i.Position.X, i.Position.Y)) do
+			if o == bar or o == drop or o:IsDescendantOf(bar) or o:IsDescendantOf(drop) then return end
+		end
+		collapse()
+	end)
+	gui.Destroying:Connect(function() outside:Disconnect() end)
+end
+
+for _, b in ipairs(gui:GetDescendants()) do
+	if b ~= hit then animate(b) end
+end
+-- ===== SETTING: cách hiện danh sách tab =====
+do
+	local row = glass(pages[tabIndex("Setting")], 0, 116, 312, 86, 18, 0.9)
+	text(row, "Danh sách tab", 16, 10, 16)
+	local choices = {}
+
+	local placeRow = glass(pages[tabIndex("Setting")], 0, 208, 312, 86, 18, 0.9)
+	text(placeRow, "Vị trí tab", 16, 10, 16)
+	pages[tabIndex("Setting")].CanvasSize = UDim2.fromOffset(0, 300)
+	local places = {}
+	local mode, place = 1, 1 -- place: 1 trái, 2 phải, 3 trên, 4 dưới
+
+	local function apply()
+		local slim = mode == 3
+		local flat = place >= 3 -- thanh tab nằm ngang
+		local sidePos, sideSize
+		if flat then
+			menuW, menuH = 336, 352
+			off = Vector2.new(-164, place == 3 and 52 or 0)
+			sidePos, sideSize = UDim2.fromOffset(6, place == 3 and 6 or 300), UDim2.fromOffset(324, 46)
+			local slot = 276 / #tabs
+			tabW = slim and 40 or math.min(slot - 4, 110)
+			tabPos = function(i) return 46 + (i - 0.5) * slot, 23 end
+		else
+			menuW, menuH = slim and 396 or 500, 300
+			off = Vector2.new(place == 2 and -164 or (slim and -104 or 0), 0)
+			local w = slim and 56 or 160
+			sidePos, sideSize = UDim2.fromOffset(place == 2 and menuW - w - 6 or 6, 6), UDim2.fromOffset(w, 288)
+			tabW = slim and 40 or 144
+			local x = slim and 28 or 80
+			tabPos = function(i) return x, 42 + i * 38 end
+		end
+		tween(main, 0.35, {Size = UDim2.fromOffset(menuW, menuH)})
+		tween(mainScale, 0.35, {Scale = menuScale()})
+		tween(side, 0.35, {Position = sidePos, Size = sideSize})
+		local logoSize = flat and 36 or (slim and 48 or 58)
+		local logoPos = flat and UDim2.fromOffset(5, 5) or UDim2.fromOffset(slim and 4 or 6, slim and 6 or 2)
+		tween(logo, 0.35, {Position = logoPos, Size = UDim2.fromOffset(logoSize, logoSize)})
+		avatar.Visible = not flat
+		for _, o in ipairs(side:GetChildren()) do
+			if o:IsA("TextLabel") then
+				o.Visible = not (slim or flat)
+			elseif o:IsA("Frame") and o.Size.Y.Offset == 1 then
+				o.Visible = not flat
+				o.Size = UDim2.fromOffset(slim and 32 or 136, 1)
+			end
+		end
+		for i, b in ipairs(buttons) do
+			tween(b, 0.35, {Position = UDim2.fromOffset(tabPos(i)), Size = UDim2.fromOffset(tabW, 36)})
+			local label = b:FindFirstChildOfClass("TextLabel")
+			local image = b:FindFirstChildOfClass("ImageLabel")
+			label.Visible = not slim
+			label.Position = UDim2.fromOffset(mode == 2 and (flat and 12 or 16) or (flat and 30 or 44), 7)
+			label.Size = UDim2.fromOffset(flat and tabW - (mode == 2 and 14 or 32) or 96, 22)
+			if image then
+				image.Visible = mode ~= 2
+				image.Position = UDim2.fromOffset(slim and 10 or (flat and 6 or 14), 8)
+			end
+		end
+		tween(pill, 0.35, {Position = UDim2.fromOffset(tabPos(current)), Size = UDim2.fromOffset(tabW, 36)})
+		-- tiêu đề, trang, ô tìm kiếm và các nút trên cùng dời theo thanh bên
+		for _, o in ipairs(main:GetChildren()) do
+			if o:IsA("GuiObject") and o ~= side and o ~= shine then
+				local home = o:GetAttribute("HomePos") or o.Position
+				if o == title then home = UDim2.fromOffset(184, 16) end
+				o:SetAttribute("HomePos", home)
+				tween(o, 0.35, {Position = home + UDim2.fromOffset(off.X, off.Y)})
+			end
+		end
+		for _, group in ipairs({{choices, mode}, {places, place}}) do
+			for i, b in ipairs(group[1]) do
+				tween(b, 0.2, {
+					BackgroundColor3 = i == group[2] and Color3.fromRGB(60, 200, 110) or Color3.fromRGB(200, 205, 215),
+					BackgroundTransparency = i == group[2] and 0.15 or 0.75,
+				})
+			end
+		end
+		refreshText()
+	end
+
+	for i, name in ipairs({"Icon + chữ", "Chỉ chữ", "Chỉ icon"}) do
+		local b = glass(row, 10 + (i - 1) * 99, 44, 94, 30, 12, 0.75, "TextButton")
+		local t = text(b, name, 0, 0, 14)
+		t.Size = UDim2.fromScale(1, 1)
+		t.TextXAlignment = Enum.TextXAlignment.Center
+		choices[i] = b
+		b.Activated:Connect(function() mode = i; apply() end)
+	end
+	choices[1].BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+	choices[1].BackgroundTransparency = 0.15
+	for i, name in ipairs({"Trái", "Phải", "Trên", "Dưới"}) do
+		local b = glass(placeRow, 10 + (i - 1) * 74, 44, 69, 30, 12, 0.75, "TextButton")
+		local t = text(b, name, 0, 0, 14)
+		t.Size = UDim2.fromScale(1, 1)
+		t.TextXAlignment = Enum.TextXAlignment.Center
+		places[i] = b
+		b.Activated:Connect(function() place = i; apply() end)
+		animate(b)
+	end
+	places[1].BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+	places[1].BackgroundTransparency = 0.15
+	for _, b in ipairs(choices) do animate(b) end -- tạo sau vòng lặp hiệu ứng nên gắn riêng
+end
+
+-- ===== INTRO: 2 cục đen -> menu + nút bật tắt =====
+local INTRO = {
+	BlobSize = 24, OrbitRadius = 26,
+	FlyTime = 1.1, OrbitTime = 1.2, OrbitTurns = 1,
+	TrailFade = 0.4,
+}
+local function drive(duration, style, dir, fn)
+	local v = Instance.new("NumberValue")
+	local conn = v:GetPropertyChangedSignal("Value"):Connect(function() fn(v.Value) end)
+	local t = TweenService:Create(v, TweenInfo.new(duration, style, dir), {Value = 1})
+	t:Play()
+	t.Completed:Wait()
+	fn(1)
+	conn:Disconnect()
+	v:Destroy()
+end
+
+local function playIntro()
+	-- vẽ ngay trong gui của menu nên dùng chung toạ độ, không bị lệch
+	local layer = make("Frame", gui, {
+		Name = "Intro", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 10,
+	})
+	local t0 = os.clock()
+	while gui.AbsoluteSize.X < 2 and os.clock() - t0 < 2 do task.wait() end
+
+	local BS, R = INTRO.BlobSize, INTRO.OrbitRadius
+	local vp = gui.AbsoluteSize
+	local C = Vector2.zero -- toạ độ tính từ tâm màn hình
+	local function at(p) return UDim2.new(0.5, p.X, 0.5, p.Y) end
+
+	-- cục kính tròn, cùng kiểu với menu
+	local function blob(pos)
+		local f = glass(layer, 0, 0, BS, BS, 0, 0.35)
+		f.Position = at(pos)
+		f.AnchorPoint = Vector2.new(0.5, 0.5)
+		f.ZIndex = 3
+		f:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0.5, 0)
+		return f
+	end
+	local function trail(a, b)
+		local d = b - a
+		if d.Magnitude < 0.5 then return end
+		local mid = (a + b) / 2
+		local seg = make("Frame", layer, {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = at(mid),
+			Rotation = math.deg(math.atan2(d.Y, d.X)), Size = UDim2.fromOffset(d.Magnitude, BS * 0.7),
+			BackgroundColor3 = Color3.fromRGB(227, 240, 255), BackgroundTransparency = 0.7,
+			BorderSizePixel = 0, ZIndex = 1,
+		})
+		make("UICorner", seg, {CornerRadius = UDim.new(1, 0)})
+		local t = TweenService:Create(seg, TweenInfo.new(INTRO.TrailFade),
+			{Size = UDim2.fromOffset(d.Magnitude, 0), BackgroundTransparency = 1})
+		t.Completed:Once(function() seg:Destroy() end)
+		t:Play()
+	end
+
+	-- a) bay từ hai mép vào giữa
+	local startA, startB = Vector2.new(-vp.X / 2 - BS * 2, 0), Vector2.new(vp.X / 2 + BS * 2, 0)
+	local blobA, blobB = blob(startA), blob(startB)
+	local lastA, lastB = startA, startB
+	local function move(pa, pb)
+		trail(lastA, pa)
+		trail(lastB, pb)
+		lastA, lastB = pa, pb
+		blobA.Position = at(pa)
+		blobB.Position = at(pb)
+	end
+	local endA, endB = C - Vector2.new(R, 0), C + Vector2.new(R, 0)
+	drive(INTRO.FlyTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, function(t)
+		move(startA:Lerp(endA, t), startB:Lerp(endB, t))
+	end)
+
+	-- b) xoay quanh nhau, nhanh dần
+	drive(INTRO.OrbitTime, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, function(a)
+		local th = math.pi * 2 * INTRO.OrbitTurns * a * a
+		local d = Vector2.new(math.cos(th), math.sin(th)) * R * (1 - 0.35 * a)
+		move(C - d, C + d)
+	end)
+
+	-- c) hút vào tâm
+	local fromA, fromB = lastA, lastB
+	drive(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In, function(t)
+		move(fromA:Lerp(C, t), fromB:Lerp(C, t))
+	end)
+
+	-- d) va chạm: sóng xung kích
+	local ring = make("Frame", layer, {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = at(C),
+		Size = UDim2.fromOffset(BS, BS), BackgroundTransparency = 1, ZIndex = 2,
+	})
+	make("UICorner", ring, {CornerRadius = UDim.new(0.5, 0)})
+	local stroke = make("UIStroke", ring, {Color = WHITE, Thickness = 4, Transparency = 0.15})
+	tween(ring, 0.6, {Size = UDim2.fromOffset(BS * 9, BS * 9)}, Enum.EasingStyle.Quart)
+	tween(stroke, 0.6, {Transparency = 1, Thickness = 0.5}, Enum.EasingStyle.Quad)
+
+	-- cục 2 bay lên, biến thành nút vuông bo tròn
+	task.spawn(function()
+		local target = Vector2.new(40, 100) - gui.AbsoluteSize / 2 -- góc trên trái
+		local prev = C
+		drive(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, function(t)
+			local p = C:Lerp(target, t)
+			blobB.Position = at(p)
+			trail(prev, p)
+			prev = p
+		end)
+		tween(blobB, 0.3, {Size = UDim2.fromOffset(56, 56), BackgroundTransparency = 0.5}, Enum.EasingStyle.Back)
+		tween(blobB:FindFirstChildOfClass("UICorner"), 0.3, {CornerRadius = UDim.new(0, 16)})
+		task.wait(0.3)
+		reopen.Visible = true
+		blobB:Destroy()
+	end)
+
+	-- cục 1 nở thành khung menu
+	local s = menuScale()
+	tween(blobA, 0.65, {Size = UDim2.fromOffset(500 * s, 300 * s), BackgroundTransparency = 0.85}, Enum.EasingStyle.Back)
+	tween(blobA:FindFirstChildOfClass("UICorner"), 0.4, {CornerRadius = UDim.new(0, 26 * s)})
+	task.wait(0.65)
+
+	-- đổi sang menu thật
+	blobA:Destroy()
+	mainScale.Scale = menuScale()
+	refreshText()
+	main.Visible = true
+	open(1)
+	task.delay(0.6, function() layer:Destroy() end)
+end
+
+-- ===== KEY =====
+do
+	local KEYS = {"APEX-2026", "APEX-VIP", "APEX-TEST"} -- key hợp lệ, cũng là danh sách "Key có sẵn"
+	local KEY_LINK = "" -- dán link lấy key vào đây
+
+	local panel = glass(gui, 0, 0, 320, 204, 24, 0.7)
+	panel.Name = "KeyPanel"
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = UDim2.fromScale(0.5, 0.5)
+	local scale = make("UIScale", panel, {})
+	local function fit()
+		local screen = gui.AbsoluteSize
+		if screen.X > 1 then scale.Scale = math.min(1.3, screen.X * 0.95 / 320, screen.Y * 0.9 / 360) end
+	end
+	local fitConn = gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+
+	local function centered(parent, str, y, size)
+		local l = text(parent, str, 0, y, size)
+		l.Size = UDim2.new(1, 0, 0, size + 6)
+		l.TextXAlignment = Enum.TextXAlignment.Center
+		return l
+	end
+	local function button(parent, name, str, iconName, x, y, w)
+		local b = glass(parent, x, y, w, 34, 14, 0.75, "TextButton")
+		b.Name = name
+		icon(b, iconName, 12, 8, 18)
+		local t = centered(b, str, 7, 14)
+		t.Position = UDim2.fromOffset(12, 7)
+		t.Size = UDim2.new(1, -12, 0, 20)
+		animate(b)
+		return b
+	end
+
+	icon(panel, "lock", 104, 15, 22)
+	centered(panel, "Nhập key", 14, 20).Position = UDim2.fromOffset(14, 14)
+
+	local boxBg = glass(panel, 20, 52, 280, 38, 14, 0.82)
+	icon(boxBg, "key", 12, 9, 20)
+	local keyBox = make("TextBox", boxBg, {
+		Name = "KeyBox", Position = UDim2.fromOffset(40, 0), Size = UDim2.new(1, -50, 1, 0),
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Key...",
+		TextColor3 = WHITE, PlaceholderColor3 = Color3.fromRGB(215, 220, 230), TextSize = 15,
+		Font = Enum.Font.BuilderSansBold, ClearTextOnFocus = false, ClipsDescendants = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local enter = button(panel, "Enter", "Xác nhận", "check", 20, 100, 280)
+	enter.BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+	enter.BackgroundTransparency = 0.15
+	local getKey = button(panel, "GetKey", "Get Key", "link", 20, 142, 136)
+	local saved = button(panel, "Saved", "Key có sẵn", "list", 164, 142, 136)
+	local status = centered(panel, "", 182, 13)
+
+	-- danh sách nối liền ngay dưới nút "Key có sẵn", không làm bảng key xê dịch
+	local list = make("Frame", panel, {
+		Name = "List", Position = UDim2.fromOffset(164, 174), Size = UDim2.fromOffset(136, 0),
+		BackgroundColor3 = Color3.fromRGB(70, 80, 100), BackgroundTransparency = 0.15,
+		BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 5,
+	})
+	make("UICorner", list, {CornerRadius = UDim.new(0, 14)})
+	local opened = false
+	local function setList(open)
+		opened = open
+		if open then list.Visible = true end
+		tween(list, 0.25, {Size = UDim2.fromOffset(136, open and #KEYS * 34 + 6 or 0)})
+		if not open then
+			task.delay(0.26, function()
+				if not opened then list.Visible = false end
+			end)
+		end
+	end
+	for i, key in ipairs(KEYS) do
+		local b = button(list, "Key" .. i, key, "key", 4, 4 + (i - 1) * 34, 128)
+		b.Size = UDim2.fromOffset(128, 30)
+		b.Activated:Connect(function()
+			keyBox.Text = key
+			status.Text = "Đã chọn, bấm Xác nhận"
+			status.TextColor3 = WHITE
+			setList(false)
+		end)
+	end
+	saved.Activated:Connect(function() setList(not opened) end)
+
+	getKey.Activated:Connect(function()
+		status.TextColor3 = WHITE
+		if KEY_LINK == "" then
+			status.Text = "Chưa có link lấy key"
+		else -- đưa link vào ô để người chơi tự copy
+			keyBox.Text = KEY_LINK
+			keyBox:CaptureFocus()
+			keyBox.SelectionStart = 1
+			keyBox.CursorPosition = #KEY_LINK + 1
+			status.Text = "Copy link ở ô trên rồi mở trình duyệt"
+		end
+	end)
+
+	local done = false
+	local function check()
+		if done then return end
+		local typed = keyBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+		if not table.find(KEYS, typed) then
+			status.Text = "Sai key, thử lại"
+			status.TextColor3 = Color3.fromRGB(255, 120, 120)
+			return
+		end
+		done = true
+		fitConn:Disconnect()
+		panel:Destroy()
+		playIntro()
+		print("wellcome to my hub")
+	end
+	enter.Activated:Connect(check)
+	keyBox.FocusLost:Connect(function(pressedEnter)
+		if pressedEnter then check() end
+	end)
+end
